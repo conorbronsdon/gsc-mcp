@@ -11,6 +11,7 @@ export {
   createServer,
   registerGscTools,
   errorResult,
+  type CreateServerOptions,
   type RegisterGscToolsOptions,
 } from "./server.js";
 export { GSCClient } from "./client.js";

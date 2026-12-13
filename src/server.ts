@@ -63,6 +63,16 @@ export interface RegisterGscToolsOptions {
   credentialProblem?: CredentialProblem;
 }
 
+/** Options for {@link createServer}. */
+export interface CreateServerOptions extends RegisterGscToolsOptions {
+  /**
+   * Called with the new server before any tool registers. The stdio entry
+   * point uses it for opt-in local agent feedback (GSC_AGENT_FEEDBACK=1; see
+   * agent-feedback.ts), so this module never imports the file-writing code.
+   */
+  beforeRegistration?: (server: McpServer) => void;
+}
+
 /**
  * Standalone gsc-mcp server: a fresh McpServer with every Search Console tool
  * registered. This is what the `gsc-mcp` binary runs. `options` is passed
@@ -70,13 +80,16 @@ export interface RegisterGscToolsOptions {
  */
 export function createServer(
   client: GSCClient | null,
-  options: RegisterGscToolsOptions = {},
+  options: CreateServerOptions = {},
 ): McpServer {
   const server = new McpServer({
     name: "gsc-mcp",
     version: VERSION,
   });
-  registerGscTools(server, client, options);
+  const { beforeRegistration, ...registerOptions } = options;
+  // Before any registration, so every tool gains `intent` when feedback is on.
+  beforeRegistration?.(server);
+  registerGscTools(server, client, registerOptions);
   return server;
 }
 
