@@ -22,14 +22,17 @@ When enabled:
   `recorded: true` or an error. It is registered even when the server starts
   without a credential or with a read-only credential, because it writes only
   to the local log, never to Search Console.
-- **Every tool gains an optional `intent`.** It's a phrase of at most 200
+- **Every tool except `send_feedback` gains an optional `intent`.** It's a phrase of at most 200
   characters naming the goal of the call. An empty value is ignored and a
   longer one is truncated, so it can never fail the call. The server removes
   it before the tool runs, so it never changes behaviour or a Search Console
   request.
-- **Each call appends one line to a call log:** tool name, intent if given,
-  outcome (`ok`, `tool_error` or `error`) and duration. Other arguments and
-  results are never logged.
+- **Each call to a tool other than `send_feedback` appends one line to a call
+  log:** tool name, intent if given, outcome (`ok`, `tool_error` or `error`)
+  and duration. Other arguments and results are never logged. `send_feedback`
+  writes only its report to `feedback.jsonl` and gets no call-log line. A call
+  to an unknown tool name, or one whose arguments fail the tool's schema, is
+  rejected before the tool runs and is not logged.
 
 The default catalog (7 tools) and its schemas are unchanged when the setting
 is off.
@@ -40,7 +43,7 @@ There is no CLI subcommand; read the files directly. Both live in
 `~/.gsc-mcp/feedback/`, one JSON object per line:
 
 - `feedback.jsonl`: `send_feedback` reports.
-- `calls.jsonl`: tool calls with intent and outcome.
+- `calls.jsonl`: tool calls (all but `send_feedback`) with intent and outcome.
 
 ```sh
 tail -n 50 ~/.gsc-mcp/feedback/feedback.jsonl

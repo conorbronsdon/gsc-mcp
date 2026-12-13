@@ -122,7 +122,7 @@ Ask your assistant: "List my Search Console properties," then "Show me striking-
 
 ## Optional agent feedback
 
-On the local stdio server, `GSC_AGENT_FEEDBACK=1` adds a `send_feedback` tool and an optional `intent` field on every tool, so agents can report errors, missing capabilities or confusing output. Reports and a call log (tool, intent, outcome, never other arguments) stay in a private local folder, `~/.gsc-mcp/feedback/`, as JSON lines. Off by default; nothing is sent anywhere. See [agent feedback](docs/agent-feedback.md).
+On the local stdio server, `GSC_AGENT_FEEDBACK=1` adds a `send_feedback` tool and an optional `intent` field on every tool except `send_feedback`, so agents can report errors, missing capabilities or confusing output. Reports and a call log (tool, intent, outcome and duration for every tool except `send_feedback`, never other arguments or results) stay in a local folder, `~/.gsc-mcp/feedback/`, as JSON lines; `send_feedback` writes only its report and gets no call-log line. The folder and files are owner-only on macOS and Linux; on Windows they inherit the folder's access rules. Agents are asked to use placeholders, but an intent or report written by an agent can still contain user content. Off by default; nothing is sent anywhere. See [agent feedback](docs/agent-feedback.md).
 
 ## Limitations
 
