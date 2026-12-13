@@ -120,6 +120,10 @@ No `env` block is needed when the credential is at the default path. Set `GSC_CR
 
 Ask your assistant: "List my Search Console properties," then "Show me striking-distance keywords for it over the last 28 days."
 
+## Optional agent feedback
+
+On the local stdio server, `GSC_AGENT_FEEDBACK=1` adds a `send_feedback` tool and an optional `intent` field on every tool, so agents can report errors, missing capabilities or confusing output. Reports and a call log (tool, intent, outcome, never other arguments) stay in a private local folder, `~/.gsc-mcp/feedback/`, as JSON lines. Off by default; nothing is sent anywhere. See [agent feedback](docs/agent-feedback.md).
+
 ## Limitations
 
 Read these so you know what the numbers mean and what this can and cannot do.
