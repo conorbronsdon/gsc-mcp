@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { DEFAULT_CREDENTIAL_PATH, GoogleAuth } from "./auth.js";
 import { GSCClient } from "./client.js";
@@ -35,7 +36,19 @@ async function main() {
   const client = auth ? new GSCClient(auth) : null;
   // Pass the resolved path so the per-tool setup error names the file this
   // process actually looked for (GSC_CREDENTIALS_PATH or the default).
-  const server = createServer(client, { credentialPath: credPath, credentialProblem });
+  // Opt-in local agent feedback. Read once here, at stdio startup, and imported
+  // only when on, so createServer never loads the file-writing module.
+  let beforeRegistration: ((server: McpServer) => void) | undefined;
+  if (process.env.GSC_AGENT_FEEDBACK === "1") {
+    const { enableAgentFeedback, FeedbackLog, feedbackDir } = await import("./agent-feedback.js");
+    const log = new FeedbackLog(feedbackDir());
+    beforeRegistration = (s) => enableAgentFeedback(s, log);
+  }
+  const server = createServer(client, {
+    credentialPath: credPath,
+    credentialProblem,
+    beforeRegistration,
+  });
   const transport = new StdioServerTransport();
   await server.connect(transport);
   console.error("Google Search Console MCP server running on stdio");

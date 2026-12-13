@@ -4,6 +4,8 @@ This server reads a Google OAuth credential from disk (`~/.config/gws/searchcons
 
 Most tools are read-only. Two tools (`gsc_submit_sitemap`, `gsc_delete_sitemap`) change state in Search Console and require the full `webmasters` OAuth scope; they are annotated as write/destructive so MCP clients can gate them.
 
+**Agent feedback (opt-in).** With `GSC_AGENT_FEEDBACK=1` on the stdio server, `send_feedback` reports and a call log (tool name, optional intent, outcome, duration; never other arguments or results) are written to `~/.gsc-mcp/feedback`, owner-only on POSIX and capped at 5 MiB per file. They are never sent anywhere. Agents are asked to use placeholders, but a report or an intent can still contain user content. See [agent feedback](./docs/agent-feedback.md).
+
 ## Reporting a vulnerability
 
 Use GitHub's private vulnerability reporting: open the **Security** tab on this repo and click **Report a vulnerability**. Do not open a public issue for security problems.
