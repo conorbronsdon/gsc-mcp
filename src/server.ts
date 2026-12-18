@@ -39,6 +39,7 @@ function buildAnnotations(
 }
 
 const STRIKING_POS_MIN = 8.0;
+const STRIKING_POS_MAX = 25.0;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** True when a YYYY-MM-DD string names a day that exists (no 2026-02-31). */
@@ -46,7 +47,37 @@ function isCalendarDate(value: string): boolean {
   const d = new Date(`${value}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === value;
 }
-const STRIKING_POS_MAX = 25.0;
+
+/** True for an absolute http(s) URL with a host. */
+function isHttpUrl(value: string): boolean {
+  try {
+    const u = new URL(value);
+    return (u.protocol === "http:" || u.protocol === "https:") && u.host !== "";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True for a Search Console property string: `sc-domain:<host>` (Domain
+ * property) or an http(s) URL ending in "/" (URL-prefix property, which Search
+ * Console always stores with a trailing slash).
+ */
+function isPropertyString(value: string): boolean {
+  if (value.startsWith("sc-domain:")) {
+    const host = value.slice("sc-domain:".length);
+    return host.length > 0 && !/[\s/:]/.test(host);
+  }
+  return isHttpUrl(value) && value.endsWith("/");
+}
+
+/** Error for a date range whose start is after its end, or null when ordered. */
+function dateOrderError(start: string, end: string): string | null {
+  // Both are validated YYYY-MM-DD, so string order is date order.
+  return start > end
+    ? `start_date (${start}) is after end_date (${end}). Swap them or widen the range.`
+    : null;
+}
 
 /** Options for {@link registerGscTools}. */
 export interface RegisterGscToolsOptions {
@@ -141,6 +172,12 @@ export function registerGscTools(
 
   const siteUrlArg = z
     .string()
+    .refine(
+      isPropertyString,
+      "Expected a Search Console property: 'sc-domain:example.com' for a Domain " +
+        "property, or a URL-prefix property with its trailing slash, e.g. " +
+        "'https://example.com/'. gsc_list_sites shows the exact strings.",
+    )
     .describe(
       "The Search Console property. Use the exact form shown by gsc_list_sites: " +
         "a Domain property is 'sc-domain:example.com'; a URL-prefix property is the " +
@@ -271,6 +308,8 @@ export function registerGscTools(
       type,
       dimension_filter_groups,
     }) => {
+      const orderError = dateOrderError(start_date, end_date);
+      if (orderError) return errorResult(orderError);
       const data = await need().searchAnalytics({
         siteUrl: site_url,
         startDate: start_date,
@@ -318,14 +357,22 @@ export function registerGscTools(
           .describe("Only include queries with at least this many impressions (default 10)."),
         position_min: z
           .number()
+          .min(1)
           .optional()
           .default(STRIKING_POS_MIN)
-          .describe(`Lower bound of the striking-distance band (default ${STRIKING_POS_MIN}).`),
+          .describe(
+            `Lower bound of the striking-distance band (default ${STRIKING_POS_MIN}). ` +
+              "Positions start at 1.",
+          ),
         position_max: z
           .number()
+          .min(1)
           .optional()
           .default(STRIKING_POS_MAX)
-          .describe(`Upper bound of the striking-distance band (default ${STRIKING_POS_MAX}).`),
+          .describe(
+            `Upper bound of the striking-distance band (default ${STRIKING_POS_MAX}). ` +
+              "Must be at least position_min.",
+          ),
         limit: z
           .number()
           .int()
@@ -345,6 +392,14 @@ export function registerGscTools(
       position_max,
       limit,
     }) => {
+      const orderError = dateOrderError(start_date, end_date);
+      if (orderError) return errorResult(orderError);
+      if (position_min > position_max) {
+        return errorResult(
+          `position_min (${position_min}) is greater than position_max ` +
+            `(${position_max}), so no query could match. Swap them.`,
+        );
+      }
       // Pull a generous page of query rows, then filter to the band client-side.
       const data = await need().searchAnalytics({
         siteUrl: site_url,
@@ -434,6 +489,7 @@ export function registerGscTools(
         site_url: siteUrlArg,
         feedpath: z
           .string()
+          .refine(isHttpUrl, "Expected the sitemap's full http(s) URL, e.g. https://example.com/sitemap.xml.")
           .describe(
             "Full URL of the sitemap to submit, e.g. https://example.com/sitemap.xml. " +
               "Must be within the property.",
@@ -471,6 +527,7 @@ export function registerGscTools(
         site_url: siteUrlArg,
         feedpath: z
           .string()
+          .refine(isHttpUrl, "Expected the sitemap's full http(s) URL, e.g. https://example.com/sitemap.xml.")
           .describe("Full URL of the sitemap to remove, e.g. https://example.com/sitemap.xml."),
       },
       annotations: buildAnnotations("Delete a sitemap", {
@@ -505,6 +562,7 @@ export function registerGscTools(
         site_url: siteUrlArg,
         inspection_url: z
           .string()
+          .refine(isHttpUrl, "Expected the page's full http(s) URL, e.g. https://example.com/blog/post.")
           .describe("The fully-qualified URL to inspect. Must be within the property."),
         language_code: z
           .string()

@@ -53,9 +53,32 @@ The file is google-auth's `Credentials.to_json()` shape: it contains `client_id`
 
 To create the file yourself if you do not already have it:
 
-1. In Google Cloud Console, create an **OAuth client** of type *Desktop app* and download its `client_secret.json`.
-2. Enable the **Search Console API** on that project.
-3. Run an installed-app OAuth flow requesting the scope you need (see below) and save the resulting credentials to `~/.config/gws/searchconsole_credentials.json`. Any standard `google-auth-oauthlib` installed-app snippet works — about ten lines, and it opens a browser for a single consent click.
+1. In Google Cloud Console, pick or create a project and enable the **Google Search Console API** on it.
+2. Configure the OAuth consent screen. If the app's user type is *External*, add your own Google account as a test user.
+3. Create an **OAuth client ID** of type *Desktop app* and download its JSON as `client_secret.json`.
+4. Run this once, in the folder that holds `client_secret.json`. It opens a browser for one consent click and writes the credential file:
+
+```bash
+pip install google-auth-oauthlib
+python3 - <<'PY'
+import os
+from google_auth_oauthlib.flow import InstalledAppFlow
+
+# Full scope for all seven tools; use .../auth/webmasters.readonly for read-only.
+SCOPES = ["https://www.googleapis.com/auth/webmasters"]
+creds = InstalledAppFlow.from_client_secrets_file("client_secret.json", SCOPES).run_local_server(
+    port=0, prompt="consent"
+)
+path = os.path.expanduser("~/.config/gws/searchconsole_credentials.json")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+with open(path, "w") as f:
+    f.write(creds.to_json())
+os.chmod(path, 0o600)
+print("Wrote", path)
+PY
+```
+
+`prompt="consent"` makes Google return a refresh token even if you have authorized this client before. If the consent screen is in *Testing* status with an *External* user type, Google expires the refresh token after 7 days; move the consent screen to *In production*, or re-run the snippet when tools start returning a token refresh error.
 
 The path is shared on purpose: if you already hold a Search Console credential in that location for other tooling, this server reuses it rather than asking you to mint a second one.
 
@@ -84,9 +107,21 @@ Create `~/.config/gws/searchconsole_credentials.json` as described under **Authe
 
 ### 3. Configure your MCP client
 
+You need Node.js 20.19 or later; `npx` downloads the package on first run. Every client below runs the same command, `npx -y @conorbronsdon/gsc-mcp`.
+
 #### Claude Code
 
-Add to your `.mcp.json`:
+```bash
+claude mcp add gsc -- npx -y @conorbronsdon/gsc-mcp
+```
+
+Options go before the `--`. For example, to make it available in every project and use a non-default credential path:
+
+```bash
+claude mcp add --scope user -e GSC_CREDENTIALS_PATH=/path/to/credentials.json gsc -- npx -y @conorbronsdon/gsc-mcp
+```
+
+To share it with everyone on a project instead, put this in the project's `.mcp.json`:
 
 ```json
 {
@@ -101,7 +136,12 @@ Add to your `.mcp.json`:
 
 #### Claude Desktop
 
-Add to your `claude_desktop_config.json`:
+Open the config file (Settings > Developer > Edit Config), or edit it directly:
+
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+
+Add the server and restart Claude Desktop:
 
 ```json
 {
@@ -114,7 +154,27 @@ Add to your `claude_desktop_config.json`:
 }
 ```
 
-No `env` block is needed when the credential is at the default path. Set `GSC_CREDENTIALS_PATH` if it lives elsewhere.
+#### Cursor
+
+Put the same `mcpServers` block as Claude Desktop in `~/.cursor/mcp.json` (all projects) or `.cursor/mcp.json` (one project).
+
+#### VS Code
+
+VS Code uses a `servers` key. In `.vscode/mcp.json`:
+
+```json
+{
+  "servers": {
+    "gsc": {
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "@conorbronsdon/gsc-mcp"]
+    }
+  }
+}
+```
+
+No `env` block is needed when the credential is at the default path. If it lives elsewhere, add `"env": { "GSC_CREDENTIALS_PATH": "/absolute/path/to/credentials.json" }` next to `args`.
 
 ### 4. Verify
 
@@ -127,6 +187,8 @@ On the local stdio server, `GSC_AGENT_FEEDBACK=1` adds a `send_feedback` tool an
 ## Limitations
 
 Read these so you know what the numbers mean and what this can and cannot do.
+
+- **Inputs are checked before any request.** `site_url` must be `sc-domain:example.com` or a URL-prefix property with its trailing slash, sitemap and inspection URLs must be full `http(s)` URLs, dates must be real `YYYY-MM-DD` days with `start_date` on or before `end_date`, and numeric limits are integers within their documented range. A bad value returns a tool error naming the field, and nothing is sent to Google.
 
 - **No request-indexing tool — by design.** Search Console's "Request indexing" button has **no public API**. Google's Indexing API only supports `JobPosting` and `BroadcastEvent` pages, not normal content, and using it for normal pages violates its terms. So there is deliberately no "ask Google to index this page" tool here; for normal pages, requesting indexing is a manual click in the Search Console UI. `gsc_submit_sitemap` is the supported, API-backed way to nudge crawling.
 - **Data lags ~2–3 days.** Search Analytics is not real-time. End your date ranges a few days before today or the last days come back empty.

@@ -575,3 +575,170 @@ describe("dimension filter fields are described", () => {
     expect(filter.required).toEqual(["dimension", "expression"]);
   });
 });
+
+describe("annotations match the exact per-tool contract", () => {
+  it("every hint has the documented value, not just a boolean", () => {
+    const server = serverReturning({});
+    const tools = (server as any)._registeredTools as Record<string, any>;
+    const read = { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true };
+    const expected: Record<string, Record<string, unknown>> = {
+      gsc_list_sites: { title: "List Search Console properties", ...read },
+      gsc_search_analytics: { title: "Query search performance", ...read },
+      gsc_striking_distance: { title: "Striking-distance keywords", ...read },
+      gsc_list_sitemaps: { title: "List sitemaps", ...read },
+      gsc_inspect_url: { title: "Inspect a URL's index status", ...read },
+      gsc_submit_sitemap: {
+        title: "Submit a sitemap",
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+      gsc_delete_sitemap: {
+        title: "Delete a sitemap",
+        readOnlyHint: false,
+        destructiveHint: true,
+        idempotentHint: true,
+        openWorldHint: true,
+      },
+    };
+    for (const name of EXPECTED_TOOLS) {
+      expect(tools[name].annotations, name).toEqual(expected[name]);
+    }
+  });
+
+  it("tools/list carries the same hints a client sees over the wire", async () => {
+    const client = await connect(createServer(null));
+    const { tools } = await client.listTools();
+    const del = tools.find((t) => t.name === "gsc_delete_sitemap")!;
+    expect(del.annotations).toEqual({
+      title: "Delete a sitemap",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: true,
+      openWorldHint: true,
+    });
+    const reads = tools.filter((t) => t.annotations?.readOnlyHint === true).map((t) => t.name).sort();
+    expect(reads).toEqual([
+      "gsc_inspect_url",
+      "gsc_list_sitemaps",
+      "gsc_list_sites",
+      "gsc_search_analytics",
+      "gsc_striking_distance",
+    ]);
+  });
+});
+
+const SITE_MSG =
+  "Expected a Search Console property: 'sc-domain:example.com' for a Domain property, " +
+  "or a URL-prefix property with its trailing slash, e.g. 'https://example.com/'. " +
+  "gsc_list_sites shows the exact strings.";
+
+describe("site_url must be a Search Console property string", () => {
+  it("rejects empty, bare-domain, no-trailing-slash and malformed values without calling Google", async () => {
+    const { server, fetchMock } = serverWithFetchSpy({ sitemap: [] });
+    const client = await connect(server);
+    for (const bad of ["", "example.com", "https://example.com", "sc-domain:", "sc-domain:https://example.com", "ftp://example.com/"]) {
+      const res = await client.callTool({ name: "gsc_list_sitemaps", arguments: { site_url: bad } });
+      expect(res.isError, JSON.stringify(bad)).toBe(true);
+      expect((res.content as any)[0].text, JSON.stringify(bad)).toContain(`${SITE_MSG} at site_url`);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
+  it("accepts Domain and URL-prefix properties and sends them encoded in the path", async () => {
+    const { server, fetchMock } = serverWithFetchSpy({ sitemap: [] });
+    const client = await connect(server);
+    for (const ok of ["sc-domain:example.com", "https://example.com/", "http://example.com/blog/"]) {
+      const res = await client.callTool({ name: "gsc_list_sitemaps", arguments: { site_url: ok } });
+      expect(res.isError, ok).not.toBe(true);
+      expect(JSON.parse((res.content as any)[0].text).siteUrl).toBe(ok);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(String((fetchMock.mock.calls[0] as any[])[0])).toContain("/sites/sc-domain%3Aexample.com/sitemaps");
+  });
+});
+
+describe("feedpath and inspection_url must be http(s) URLs", () => {
+  it("rejects relative or non-http sitemap paths on both write tools", async () => {
+    const { server, fetchMock } = serverWithFetchSpy({});
+    const client = await connect(server);
+    for (const name of ["gsc_submit_sitemap", "gsc_delete_sitemap"]) {
+      for (const bad of ["", "/sitemap.xml", "sitemap.xml", "file:///etc/passwd"]) {
+        const res = await client.callTool({
+          name,
+          arguments: { site_url: "sc-domain:example.com", feedpath: bad },
+        });
+        expect(res.isError, `${name} ${bad}`).toBe(true);
+        expect((res.content as any)[0].text).toContain(
+          "Expected the sitemap's full http(s) URL, e.g. https://example.com/sitemap.xml. at feedpath",
+        );
+      }
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
+  it("rejects a path-only inspection_url", async () => {
+    const { server, fetchMock } = serverWithFetchSpy({});
+    const client = await connect(server);
+    const res = await client.callTool({
+      name: "gsc_inspect_url",
+      arguments: { site_url: "sc-domain:example.com", inspection_url: "/blog/post" },
+    });
+    expect(res.isError).toBe(true);
+    expect((res.content as any)[0].text).toContain(
+      "Expected the page's full http(s) URL, e.g. https://example.com/blog/post. at inspection_url",
+    );
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+});
+
+describe("ranges are checked before calling Google", () => {
+  it("start_date after end_date is a clear error on both date tools", async () => {
+    const { server, fetchMock } = serverWithFetchSpy();
+    const client = await connect(server);
+    for (const name of ["gsc_search_analytics", "gsc_striking_distance"]) {
+      const res = await client.callTool({
+        name,
+        arguments: { site_url: "sc-domain:example.com", start_date: "2026-05-28", end_date: "2026-05-01" },
+      });
+      expect(res.isError, name).toBe(true);
+      expect((res.content as any)[0].text).toBe(
+        "start_date (2026-05-28) is after end_date (2026-05-01). Swap them or widen the range.",
+      );
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
+  it("a one-day range (start == end) is allowed", async () => {
+    const { server, fetchMock } = serverWithFetchSpy();
+    const client = await connect(server);
+    const res = await client.callTool({
+      name: "gsc_search_analytics",
+      arguments: { site_url: "sc-domain:example.com", start_date: "2026-05-01", end_date: "2026-05-01" },
+    });
+    expect(res.isError).not.toBe(true);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("position_min above position_max, or a position below 1, is rejected", async () => {
+    const { server, fetchMock } = serverWithFetchSpy();
+    const client = await connect(server);
+    const base = { site_url: "sc-domain:example.com", start_date: "2026-05-01", end_date: "2026-05-28" };
+    const swapped = await client.callTool({
+      name: "gsc_striking_distance",
+      arguments: { ...base, position_min: 20, position_max: 10 },
+    });
+    expect(swapped.isError).toBe(true);
+    expect((swapped.content as any)[0].text).toBe(
+      "position_min (20) is greater than position_max (10), so no query could match. Swap them.",
+    );
+    const zero = await client.callTool({
+      name: "gsc_striking_distance",
+      arguments: { ...base, position_min: 0 },
+    });
+    expect(zero.isError).toBe(true);
+    expect((zero.content as any)[0].text).toContain("position_min");
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+});

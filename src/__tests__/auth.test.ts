@@ -42,6 +42,27 @@ describe("GoogleAuth.tryLoad", () => {
     );
     rmSync(path, { force: true });
   });
+
+  it("loads the exact file the README mint snippet writes (google-auth to_json with every field)", () => {
+    // Field set written by google.oauth2.credentials.Credentials.to_json().
+    const path = writeCred({
+      token: "ya29.expired",
+      refresh_token: "1//rt",
+      token_uri: "https://oauth2.googleapis.com/token",
+      client_id: "123.apps.googleusercontent.com",
+      client_secret: "GOCSPX-secret",
+      scopes: ["https://www.googleapis.com/auth/webmasters"],
+      universe_domain: "googleapis.com",
+      account: "",
+      expiry: "2026-12-18T00:00:00.000000Z",
+    });
+    const loaded = GoogleAuth.load(path);
+    expect("auth" in loaded).toBe(true);
+    const auth = (loaded as { auth: GoogleAuth }).auth;
+    expect(auth.scopes).toEqual(["https://www.googleapis.com/auth/webmasters"]);
+    expect(auth.hasWriteScope()).toBe(true);
+    rmSync(path, { force: true });
+  });
 });
 
 describe("GoogleAuth.check", () => {
