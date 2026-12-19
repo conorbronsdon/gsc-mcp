@@ -65,10 +65,27 @@ function isHttpUrl(value: string): boolean {
  */
 function isPropertyString(value: string): boolean {
   if (value.startsWith("sc-domain:")) {
-    const host = value.slice("sc-domain:".length);
-    return host.length > 0 && !/[\s/:]/.test(host);
+    return isHostname(value.slice("sc-domain:".length));
   }
   return isHttpUrl(value) && value.endsWith("/");
+}
+
+/**
+ * One DNS label: 1-63 letters, digits or hyphens, not starting or ending with a
+ * hyphen. Letters include non-ASCII ones so internationalized names in either
+ * Unicode or punycode (xn--) form pass.
+ */
+const HOST_LABEL = /^(?!-)[\p{L}\p{M}\p{N}-]{1,63}(?<!-)$/u;
+
+/**
+ * True for a hostname with at least two labels (Domain properties are
+ * registrable domains or their subdomains), at most 253 characters, and no
+ * trailing dot, port, path, percent-escape or other stray character.
+ */
+function isHostname(host: string): boolean {
+  if (host.length === 0 || host.length > 253) return false;
+  const labels = host.split(".");
+  return labels.length >= 2 && labels.every((l) => HOST_LABEL.test(l));
 }
 
 /** Error for a date range whose start is after its end, or null when ordered. */

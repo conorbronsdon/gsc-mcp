@@ -742,3 +742,50 @@ describe("ranges are checked before calling Google", () => {
     expect(fetchMock).toHaveBeenCalledTimes(0);
   });
 });
+
+describe("sc-domain: properties must name a real hostname", () => {
+  it("rejects malformed hosts locally with the property error", async () => {
+    const { server, fetchMock } = serverWithFetchSpy({ sitemap: [] });
+    const client = await connect(server);
+    const bad = [
+      "sc-domain:ex%ample.com",
+      "sc-domain:example.com.",
+      "sc-domain:example",
+      "sc-domain:-example.com",
+      "sc-domain:example-.com",
+      "sc-domain:example..com",
+      "sc-domain:exa_mple.com",
+      "sc-domain:example.com:443",
+      "sc-domain:" + "a".repeat(64) + ".com",
+      "sc-domain:" + Array(127).fill("a").join(".") + ".com",
+    ];
+    for (const site_url of bad) {
+      const res = await client.callTool({ name: "gsc_list_sitemaps", arguments: { site_url } });
+      expect(res.isError, site_url).toBe(true);
+      expect((res.content as any)[0].text, site_url).toContain(`${SITE_MSG} at site_url`);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+
+  it("accepts subdomains, digits, hyphens, 63-char labels and IDN hosts, sent unchanged", async () => {
+    const { server, fetchMock } = serverWithFetchSpy({ sitemap: [] });
+    const client = await connect(server);
+    const ok = [
+      "sc-domain:example.com",
+      "sc-domain:blog.my-site.co.uk",
+      "sc-domain:123example.io",
+      "sc-domain:" + "a".repeat(63) + ".com",
+      "sc-domain:xn--bcher-kva.example",
+      "sc-domain:bücher.example",
+    ];
+    for (const site_url of ok) {
+      const res = await client.callTool({ name: "gsc_list_sitemaps", arguments: { site_url } });
+      expect(res.isError, site_url).not.toBe(true);
+      expect(JSON.parse((res.content as any)[0].text).siteUrl, site_url).toBe(site_url);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(ok.length);
+    expect(String((fetchMock.mock.calls[1] as any[])[0])).toContain(
+      "/sites/sc-domain%3Ablog.my-site.co.uk/sitemaps",
+    );
+  });
+});
