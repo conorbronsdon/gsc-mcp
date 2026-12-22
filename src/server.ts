@@ -1,3 +1,4 @@
+import { domainToASCII } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -85,7 +86,13 @@ const HOST_LABEL = /^(?!-)[\p{L}\p{M}\p{N}-]{1,63}(?<!-)$/u;
 function isHostname(host: string): boolean {
   if (host.length === 0 || host.length > 253) return false;
   const labels = host.split(".");
-  return labels.length >= 2 && labels.every((l) => HOST_LABEL.test(l));
+  if (labels.length < 2 || !labels.every((label) => HOST_LABEL.test(label))) return false;
+  // DNS length limits apply to the ASCII encoding. Preserve the caller's
+  // property identifier when sending a valid IDN to Search Console.
+  const ascii = domainToASCII(host);
+  const encoded = ascii.split(".");
+  return ascii.length <= 253 && encoded.length === labels.length &&
+    encoded.every((label) => HOST_LABEL.test(label));
 }
 
 /** Error for a date range whose start is after its end, or null when ordered. */

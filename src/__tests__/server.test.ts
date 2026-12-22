@@ -757,6 +757,9 @@ describe("sc-domain: properties must name a real hostname", () => {
       "sc-domain:exa_mple.com",
       "sc-domain:example.com:443",
       "sc-domain:" + "a".repeat(64) + ".com",
+      "sc-domain:" + "\u00fc".repeat(58) + ".example",
+      "sc-domain:" + ("\u00fc".repeat(57) + ".").repeat(4) + "com",
+      "sc-domain:xn--a.example",
       "sc-domain:" + Array(127).fill("a").join(".") + ".com",
     ];
     for (const site_url of bad) {
