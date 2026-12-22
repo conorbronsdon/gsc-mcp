@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        # The first leg is the floor package.json `engines` and the README claim.
-        node-version: ['20.19.x', '22.12.x', '24.x', '26.x']
+        # The first leg is the exact floor in package.json `engines`.
+        node-version: ['20.19.0', '22.12.x', '24.x', '26.x']
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
