@@ -760,6 +760,8 @@ describe("sc-domain: properties must name a real hostname", () => {
       "sc-domain:" + "\u00fc".repeat(58) + ".example",
       "sc-domain:" + ("\u00fc".repeat(57) + ".").repeat(4) + "com",
       "sc-domain:xn--a.example",
+      "sc-domain:127.0.0.1",
+      "sc-domain:example.123",
       "sc-domain:" + Array(127).fill("a").join(".") + ".com",
     ];
     for (const site_url of bad) {
@@ -787,8 +789,10 @@ describe("sc-domain: properties must name a real hostname", () => {
       expect(JSON.parse((res.content as any)[0].text).siteUrl, site_url).toBe(site_url);
     }
     expect(fetchMock).toHaveBeenCalledTimes(ok.length);
-    expect(String((fetchMock.mock.calls[1] as any[])[0])).toContain(
-      "/sites/sc-domain%3Ablog.my-site.co.uk/sitemaps",
-    );
+    ok.forEach((host, i) => {
+      expect(String((fetchMock.mock.calls[i] as any[])[0])).toContain(
+        `/sites/${encodeURIComponent(host)}/sitemaps`,
+      );
+    });
   });
 });

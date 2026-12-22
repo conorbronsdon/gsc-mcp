@@ -1,4 +1,4 @@
-import { domainToASCII } from "node:url";
+import { domainToASCII, domainToUnicode } from "node:url";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { ToolAnnotations } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
@@ -91,8 +91,12 @@ function isHostname(host: string): boolean {
   // property identifier when sending a valid IDN to Search Console.
   const ascii = domainToASCII(host);
   const encoded = ascii.split(".");
-  return ascii.length <= 253 && encoded.length === labels.length &&
-    encoded.every((label) => HOST_LABEL.test(label));
+  if (ascii.length > 253 || encoded.length !== labels.length || /^\d+$/.test(encoded[encoded.length - 1])) return false;
+  const decoded = domainToUnicode(ascii).split(".");
+  return decoded.length === encoded.length && encoded.every((label, i) =>
+    HOST_LABEL.test(label) && HOST_LABEL.test(decoded[i]) &&
+    (!label.startsWith("xn--") || /[^\x00-\x7f]/.test(decoded[i])),
+  );
 }
 
 /** Error for a date range whose start is after its end, or null when ordered. */
