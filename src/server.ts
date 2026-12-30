@@ -5,7 +5,7 @@ import { z } from "zod";
 import type { GSCClient } from "./client.js";
 import { CredentialMissingError, type CredentialProblem } from "./errors.js";
 import { round, shapeRow, stripNulls } from "./shape.js";
-import type { UrlInspectionResult } from "./types.js";
+import type { SearchAnalyticsRow, UrlInspectionResult } from "./types.js";
 import { VERSION } from "./version.js";
 
 const json = (data: unknown) => ({
@@ -41,6 +41,10 @@ function buildAnnotations(
 
 const STRIKING_POS_MIN = 8.0;
 const STRIKING_POS_MAX = 25.0;
+// Striking distance scans query rows in pages of the API's maximum size. The page
+// cap bounds the calls and memory one tool call can use on a very large site.
+const SCAN_PAGE_ROWS = 25_000;
+const SCAN_MAX_PAGES = 4;
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 
 /** True when a YYYY-MM-DD string names a day that exists (no 2026-02-31). */
@@ -105,6 +109,34 @@ function dateOrderError(start: string, end: string): string | null {
   return start > end
     ? `start_date (${start}) is after end_date (${end}). Swap them or widen the range.`
     : null;
+}
+
+/**
+ * Every query row Google exposes for a range, up to SCAN_MAX_PAGES pages. Rows
+ * come back by clicks, so stopping early drops low-click queries first, which
+ * are the ones striking distance looks for. Follows Google's documented paging:
+ * raise startRow until a response has no rows. `complete` is false when the page
+ * cap was reached first.
+ */
+async function scanQueryRows(
+  client: GSCClient,
+  args: { siteUrl: string; startDate: string; endDate: string },
+): Promise<{ rows: SearchAnalyticsRow[]; complete: boolean }> {
+  // Keyed by query: the order of tied rows is arbitrary, so one can repeat on
+  // the next page.
+  const byQuery = new Map<string, SearchAnalyticsRow>();
+  for (let page = 0; page < SCAN_MAX_PAGES; page++) {
+    const data = await client.searchAnalytics({
+      ...args,
+      dimensions: ["query"],
+      rowLimit: SCAN_PAGE_ROWS,
+      startRow: page * SCAN_PAGE_ROWS,
+    });
+    const rows = data.rows ?? [];
+    if (rows.length === 0) return { rows: [...byQuery.values()], complete: true };
+    for (const row of rows) byQuery.set(row.keys?.[0] ?? "", row);
+  }
+  return { rows: [...byQuery.values()], complete: false };
 }
 
 /** Options for {@link registerGscTools}. */
@@ -245,8 +277,13 @@ export function registerGscTools(
         "Query Search Console search analytics for a property over a date range: " +
         "clicks, impressions, CTR, and average position, grouped by the dimensions " +
         "you pass (query, page, country, device, date). Returns compact rows. Use " +
-        "this for 'what are my top queries / pages' and trend questions. GSC data " +
-        "lags ~2-3 days, so end your range a few days before today.",
+        "this for 'what are my top queries / pages' and trend questions. Rows are " +
+        "sorted by clicks, highest first, or by date, oldest first, when grouped by " +
+        "date; for a daily trend set row_limit to at least the number of days. When " +
+        "the result includes nextStartRow, there may be more rows: pass it as " +
+        "start_row to continue. For totals pass dimensions [] instead of adding up " +
+        "query rows, because Google leaves anonymized (rare) queries out of those. " +
+        "GSC data lags ~2-3 days, so end your range a few days before today.",
       inputSchema: {
         site_url: siteUrlArg,
         start_date: dateArg("Start date, YYYY-MM-DD (Pacific Time, inclusive)."),
@@ -257,7 +294,7 @@ export function registerGscTools(
           .default(["query"])
           .describe(
             "How to group rows. Default ['query']. Combine for breakdowns, " +
-              "e.g. ['page','query'].",
+              "e.g. ['page','query']. Pass [] for one row of totals.",
           ),
         row_limit: z
           .number()
@@ -267,6 +304,13 @@ export function registerGscTools(
           .optional()
           .default(25)
           .describe("Max rows to return (default 25, cap 1000). Keep low; rows cost tokens."),
+        start_row: z
+          .number()
+          .int()
+          .min(0)
+          .optional()
+          .default(0)
+          .describe("Zero-based row to start from (default 0). Use nextStartRow from the previous result."),
         type: z
           .enum(["web", "news", "image", "video", "discover", "googleNews"])
           .optional()
@@ -333,6 +377,7 @@ export function registerGscTools(
       end_date,
       dimensions,
       row_limit,
+      start_row,
       type,
       dimension_filter_groups,
     }) => {
@@ -344,15 +389,30 @@ export function registerGscTools(
         endDate: end_date,
         dimensions,
         rowLimit: row_limit,
+        startRow: start_row || undefined,
         type,
         dimensionFilterGroups: dimension_filter_groups,
       });
       const rows = (data.rows ?? []).map((r) => shapeRow(r, dimensions));
+      // A full page is the only sign of more rows; Google sends no total. With no
+      // dimensions there is exactly one row, so there is never a next page.
+      const mayHaveMore = dimensions.length > 0 && rows.length >= row_limit;
       return json({
         siteUrl: site_url,
         window: { startDate: start_date, endDate: end_date },
         dimensions,
         rowCount: rows.length,
+        ...(mayHaveMore
+          ? {
+              nextStartRow: start_row + rows.length,
+              note:
+                `Stopped at row_limit (${row_limit}); there may be more rows. ` +
+                (dimensions.includes("date")
+                  ? "Rows run oldest to newest, so the most recent dates may be missing. "
+                  : "") +
+                "Raise row_limit or pass nextStartRow as start_row.",
+            }
+          : {}),
         rows,
       });
     }),
@@ -368,7 +428,9 @@ export function registerGscTools(
         "The SEO goldmine view: queries ranking just off page one (average " +
         "position 8-25) with enough impressions to be worth optimizing. These are " +
         "the keywords where a small content tweak can win real clicks. Computed " +
-        "client-side from search analytics; returns queries sorted by impressions.",
+        "from up to 100,000 of the property's web-search queries; returns matches " +
+        "sorted by impressions. matchCount is how many matched before limit was " +
+        "applied. Anonymized (rare) queries are never included.",
       inputSchema: {
         site_url: siteUrlArg,
         start_date: dateArg(
@@ -428,15 +490,22 @@ export function registerGscTools(
             `(${position_max}), so no query could match. Swap them.`,
         );
       }
-      // Pull a generous page of query rows, then filter to the band client-side.
-      const data = await need().searchAnalytics({
+      // The API cannot filter or sort by position, so scan the query rows and
+      // filter to the band here.
+      const scan = await scanQueryRows(need(), {
         siteUrl: site_url,
         startDate: start_date,
         endDate: end_date,
-        dimensions: ["query"],
-        rowLimit: 1000,
       });
-      const candidates = (data.rows ?? [])
+      const matches = scan.rows
+        // Compare the exact position: 7.96 is not in an 8-25 band even though it
+        // displays as 8.
+        .filter(
+          (r) =>
+            (r.position ?? 0) >= position_min &&
+            (r.position ?? 0) <= position_max &&
+            (r.impressions ?? 0) >= min_impressions,
+        )
         .map((r) => ({
           query: r.keys?.[0] ?? "",
           clicks: r.clicks ?? 0,
@@ -444,14 +513,8 @@ export function registerGscTools(
           ctr: round(r.ctr ?? 0, 4),
           position: round(r.position ?? 0, 1),
         }))
-        .filter(
-          (r) =>
-            r.position >= position_min &&
-            r.position <= position_max &&
-            r.impressions >= min_impressions,
-        )
-        .sort((a, b) => b.impressions - a.impressions)
-        .slice(0, limit);
+        .sort((a, b) => b.impressions - a.impressions);
+      const queries = matches.slice(0, limit);
 
       return json({
         siteUrl: site_url,
@@ -461,8 +524,18 @@ export function registerGscTools(
         note:
           "Queries ranking just off page one. Improving content/links for these " +
           "is usually the highest-leverage SEO work.",
-        count: candidates.length,
-        queries: candidates,
+        queriesScanned: scan.rows.length,
+        ...(scan.complete
+          ? {}
+          : {
+              scanNote:
+                "Reached the scan limit before the end of the query list. The " +
+                "queries not scanned are the ones with the fewest clicks, so some " +
+                "matches may be missing. Use a shorter date range to cover more.",
+            }),
+        matchCount: matches.length,
+        count: queries.length,
+        queries,
       });
     }),
   );

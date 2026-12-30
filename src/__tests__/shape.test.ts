@@ -33,9 +33,9 @@ describe("shapeRow", () => {
     });
   });
 
-  it("defaults missing metrics to zero", () => {
+  it("defaults missing counts to zero but leaves out a position Google did not send", () => {
     const out = shapeRow({ keys: ["q"] }, ["query"]);
-    expect(out).toEqual({ query: "q", clicks: 0, impressions: 0, ctr: 0, position: 0 });
+    expect(out).toEqual({ query: "q", clicks: 0, impressions: 0, ctr: 0 });
   });
 });
 
