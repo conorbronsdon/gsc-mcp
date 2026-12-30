@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { GSCClient } from "./client.js";
 import { CredentialMissingError, type CredentialProblem } from "./errors.js";
 import { round, shapeRow, stripNulls } from "./shape.js";
+import { strictInput } from "./strict-input.js";
 import type { SearchAnalyticsRow, UrlInspectionResult } from "./types.js";
 import { VERSION } from "./version.js";
 
@@ -254,7 +255,7 @@ export function registerGscTools(
         "List the Search Console properties (sites) the signed-in Google account " +
         "can access, with each one's permission level. This is the entry point: " +
         "every other tool needs a property string in the exact form returned here.",
-      inputSchema: {},
+      inputSchema: strictInput({}),
       annotations: buildAnnotations("List Search Console properties"),
     },
     guard(async () => {
@@ -284,7 +285,7 @@ export function registerGscTools(
         "start_row to continue. For totals pass dimensions [] instead of adding up " +
         "query rows, because Google leaves anonymized (rare) queries out of those. " +
         "GSC data lags ~2-3 days, so end your range a few days before today.",
-      inputSchema: {
+      inputSchema: strictInput({
         site_url: siteUrlArg,
         start_date: dateArg("Start date, YYYY-MM-DD (Pacific Time, inclusive)."),
         end_date: dateArg("End date, YYYY-MM-DD (Pacific Time, inclusive)."),
@@ -317,7 +318,7 @@ export function registerGscTools(
           .describe("Search type filter. Defaults to web when omitted."),
         dimension_filter_groups: z
           .array(
-            z.object({
+            strictInput({
               groupType: z
                 .enum(["and"])
                 .optional()
@@ -327,7 +328,7 @@ export function registerGscTools(
                 ),
               filters: z
                 .array(
-                  z.object({
+                  strictInput({
                     dimension: z
                       .enum([
                         "query",
@@ -368,7 +369,7 @@ export function registerGscTools(
             "Optional filters, e.g. only rows where page contains '/blog/'. " +
               "Each group's filters are AND-ed.",
           ),
-      },
+      }),
       annotations: buildAnnotations("Query search performance"),
     },
     guard(async ({
@@ -431,7 +432,7 @@ export function registerGscTools(
         "from up to 100,000 of the property's web-search queries; returns matches " +
         "sorted by impressions. matchCount is how many matched before limit was " +
         "applied. Anonymized (rare) queries are never included.",
-      inputSchema: {
+      inputSchema: strictInput({
         site_url: siteUrlArg,
         start_date: dateArg(
           "Start date, YYYY-MM-DD (Pacific Time, inclusive). Required; a 28-day " +
@@ -470,7 +471,7 @@ export function registerGscTools(
           .optional()
           .default(25)
           .describe("Max queries to return, ranked by impressions (default 25)."),
-      },
+      }),
       annotations: buildAnnotations("Striking-distance keywords"),
     },
     guard(async ({
@@ -550,7 +551,7 @@ export function registerGscTools(
         "List the sitemaps submitted for a property, with each one's submit/" +
         "download times, pending state, and warning/error counts. Use this to " +
         "check whether a sitemap was processed and is error-free.",
-      inputSchema: { site_url: siteUrlArg },
+      inputSchema: strictInput({ site_url: siteUrlArg }),
       annotations: buildAnnotations("List sitemaps"),
     },
     guard(async ({ site_url }) => {
@@ -586,7 +587,7 @@ export function registerGscTools(
         "read-only, re-run the OAuth flow from the README requesting the full scope. " +
         "Idempotent: re-submitting " +
         "the same sitemap URL just refreshes it.",
-      inputSchema: {
+      inputSchema: strictInput({
         site_url: siteUrlArg,
         feedpath: z
           .string()
@@ -595,7 +596,7 @@ export function registerGscTools(
             "Full URL of the sitemap to submit, e.g. https://example.com/sitemap.xml. " +
               "Must be within the property.",
           ),
-      },
+      }),
       annotations: buildAnnotations("Submit a sitemap", {
         readOnlyHint: false,
         destructiveHint: false,
@@ -624,13 +625,13 @@ export function registerGscTools(
         "write action: it deregisters the sitemap (it does not delete the file from " +
         "your server, but Google stops tracking it). Requires the full webmasters " +
         "OAuth scope.",
-      inputSchema: {
+      inputSchema: strictInput({
         site_url: siteUrlArg,
         feedpath: z
           .string()
           .refine(isHttpUrl, "Expected the sitemap's full http(s) URL, e.g. https://example.com/sitemap.xml.")
           .describe("Full URL of the sitemap to remove, e.g. https://example.com/sitemap.xml."),
-      },
+      }),
       annotations: buildAnnotations("Delete a sitemap", {
         readOnlyHint: false,
         destructiveHint: true,
@@ -659,7 +660,7 @@ export function registerGscTools(
         "indexed, its coverage state, last crawl time, Google's chosen canonical, " +
         "and a one-line mobile/rich-results summary. Returns a compact projection, " +
         "not the full raw blob. Use this to debug 'why isn't this page indexed'.",
-      inputSchema: {
+      inputSchema: strictInput({
         site_url: siteUrlArg,
         inspection_url: z
           .string()
@@ -669,7 +670,7 @@ export function registerGscTools(
           .string()
           .optional()
           .describe("Optional BCP-47 language code for issue messages, e.g. 'en-US'."),
-      },
+      }),
       annotations: buildAnnotations("Inspect a URL's index status"),
     },
     guard(async ({ site_url, inspection_url, language_code }) => {
