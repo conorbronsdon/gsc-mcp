@@ -34,7 +34,9 @@ export function shapeRow(
   out.clicks = row.clicks ?? 0;
   out.impressions = row.impressions ?? 0;
   out.ctr = round(row.ctr ?? 0, 4);
-  out.position = round(row.position ?? 0, 1);
+  // Google sends no position for Discover and Google News. Leave it out there:
+  // 0 would read as a rank better than first.
+  if (row.position !== undefined) out.position = round(row.position, 1);
   return out;
 }
 

@@ -796,3 +796,132 @@ describe("sc-domain: properties must name a real hostname", () => {
     });
   });
 });
+
+// --- complete results: paging and truncation ---
+
+/** Stub Search Analytics with real rowLimit/startRow paging; returns the request bodies. */
+function pagedServer(all: object[]) {
+  const sent: any[] = [];
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (_url: string, opts: RequestInit) => {
+      const body = JSON.parse(String(opts.body));
+      sent.push(body);
+      const start = body.startRow ?? 0;
+      return new Response(
+        JSON.stringify({ rows: all.slice(start, start + (body.rowLimit ?? 1000)) }),
+        { status: 200 },
+      );
+    }),
+  );
+  return { server: createServer(new GSCClient(fakeAuth())), sent };
+}
+
+const RANGE = {
+  site_url: "sc-domain:example.com",
+  start_date: "2026-05-01",
+  end_date: "2026-05-28",
+};
+
+/** n queries that already rank on page one and earn clicks, so they sort first. */
+const pageOneQueries = (n: number) =>
+  Array.from({ length: n }, (_, i) => ({
+    keys: [`page one ${i}`], clicks: n - i, impressions: 500, ctr: 0.1, position: 2,
+  }));
+
+const zeroClick = (query: string, impressions: number, position: number) => ({
+  keys: [query], clicks: 0, impressions, ctr: 0, position,
+});
+
+describe("gsc_striking_distance scans the whole query list", () => {
+  it("finds a zero-click query that sorts below the first 1000 rows", async () => {
+    const { server } = pagedServer([...pageOneQueries(1500), zeroClick("near miss", 40000, 11.2)]);
+    const out = await callTool(server, "gsc_striking_distance", RANGE);
+    expect(out.queries.map((q: any) => q.query)).toEqual(["near miss"]);
+    expect(out.queriesScanned).toBe(1501);
+    expect(out.scanNote).toBeUndefined();
+  });
+
+  it("pages past 25,000 rows until Google returns none", async () => {
+    const { server, sent } = pagedServer([...pageOneQueries(25_000), zeroClick("near miss", 40000, 11.2)]);
+    const out = await callTool(server, "gsc_striking_distance", RANGE);
+    expect(sent.map((b) => [b.startRow, b.rowLimit])).toEqual([
+      [0, 25_000], [25_000, 25_000], [50_000, 25_000],
+    ]);
+    expect(out.queries.map((q: any) => q.query)).toEqual(["near miss"]);
+  });
+
+  it("says so when it stops at the scan limit", async () => {
+    const { server, sent } = pagedServer(pageOneQueries(100_001));
+    const out = await callTool(server, "gsc_striking_distance", RANGE);
+    expect(sent).toHaveLength(4);
+    expect(out.queriesScanned).toBe(100_000);
+    expect(out.scanNote).toMatch(/some matches may be missing/);
+  });
+
+  it("reports how many matched before limit, and counts a repeated row once", async () => {
+    const { server } = pagedServer([
+      zeroClick("a", 30, 10), zeroClick("b", 20, 10), zeroClick("b", 20, 10), zeroClick("c", 10, 10),
+    ]);
+    const out = await callTool(server, "gsc_striking_distance", { ...RANGE, limit: 2 });
+    expect(out.queries.map((q: any) => q.query)).toEqual(["a", "b"]);
+    expect(out.count).toBe(2);
+    expect(out.matchCount).toBe(3);
+  });
+
+  it("tests the band against the exact position, not the rounded one", async () => {
+    const { server } = pagedServer([
+      zeroClick("just inside page one", 50, 7.96), zeroClick("low edge", 40, 8), zeroClick("high edge", 30, 25),
+      zeroClick("just past", 20, 25.04),
+    ]);
+    const out = await callTool(server, "gsc_striking_distance", RANGE);
+    expect(out.queries.map((q: any) => q.query)).toEqual(["low edge", "high edge"]);
+  });
+});
+
+describe("gsc_search_analytics reports a cut-off result", () => {
+  const days = Array.from({ length: 28 }, (_, i) => ({
+    keys: [`2026-05-${String(i + 1).padStart(2, "0")}`], clicks: i, impressions: 100, ctr: 0.1, position: 5,
+  }));
+
+  it("warns that a 28-day trend at the default row_limit lacks the newest dates, and continues", async () => {
+    const { server, sent } = pagedServer(days);
+    const first = await callTool(server, "gsc_search_analytics", { ...RANGE, dimensions: ["date"] });
+    expect(first.rowCount).toBe(25);
+    expect(first.nextStartRow).toBe(25);
+    expect(first.note).toMatch(/most recent dates may be missing/);
+    const next = await callTool(server, "gsc_search_analytics", {
+      ...RANGE, dimensions: ["date"], start_row: first.nextStartRow,
+    });
+    expect(sent[1].startRow).toBe(25);
+    expect(next.rows.map((r: any) => r.date)).toEqual(["2026-05-26", "2026-05-27", "2026-05-28"]);
+    expect(next.nextStartRow).toBeUndefined();
+    expect(next.note).toBeUndefined();
+  });
+
+  it("does not mention dates when rows are ranked by clicks", async () => {
+    const { server } = pagedServer(pageOneQueries(30));
+    const out = await callTool(server, "gsc_search_analytics", RANGE);
+    expect(out.nextStartRow).toBe(25);
+    expect(out.note).not.toMatch(/dates/);
+  });
+
+  it("treats the single totals row as complete", async () => {
+    const { server } = pagedServer([{ clicks: 9, impressions: 99, ctr: 0.09, position: 3 }]);
+    const out = await callTool(server, "gsc_search_analytics", { ...RANGE, dimensions: [], row_limit: 1 });
+    expect(out.rows).toEqual([{ clicks: 9, impressions: 99, ctr: 0.09, position: 3 }]);
+    expect(out.nextStartRow).toBeUndefined();
+  });
+
+  it("rejects a negative or fractional start_row without calling Google", async () => {
+    const { server, fetchMock } = serverWithFetchSpy();
+    const client = await connect(server);
+    for (const start_row of [-1, 1.5]) {
+      const res = await client.callTool({
+        name: "gsc_search_analytics", arguments: { ...RANGE, start_row },
+      });
+      expect(res.isError, String(start_row)).toBe(true);
+    }
+    expect(fetchMock).toHaveBeenCalledTimes(0);
+  });
+});

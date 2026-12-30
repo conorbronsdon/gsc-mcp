@@ -3,6 +3,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
+import { strictInput } from "./strict-input.js";
 
 /** Opt-in, stdio only: GSC_AGENT_FEEDBACK=1. Nothing here touches the network or Google. */
 export const feedbackDir = () => join(homedir(), ".gsc-mcp", "feedback");
@@ -22,6 +23,9 @@ export const feedbackInput = {
   tool_name: z.string().regex(/^[a-z][a-z0-9_]{0,63}$/).optional().describe("The tool the report is about, if any."),
   category: z.enum(["tool_error", "missing_capability", "confusing_output", "documentation", "other"]).default("other"),
   severity: z.enum(["blocked", "worked_around", "friction"]).default("friction"),
+  // Every other tool takes `intent`, so agents send it here too. Without this, strict
+  // arguments would refuse the call and lose the report.
+  intent: z.unknown().optional().describe("Ignored. Accepted only because the other tools take it; put everything in message."),
 };
 
 /** Owner-only JSONL files under one private directory, each capped in size. */
@@ -114,10 +118,10 @@ export function enableAgentFeedback(server: McpServer, log: FeedbackLog): void {
 
   register("send_feedback", {
     description: "Report a problem with this Google Search Console MCP server: a tool error, a missing capability, or confusing output or documentation. Call once per distinct problem, only when one occurred; if this call fails, do not retry. Saved to a local file on this computer for the server's operator; nothing is sent to Google or anywhere else. Use placeholders instead of user content.",
-    inputSchema: feedbackInput,
+    inputSchema: strictInput(feedbackInput),
     outputSchema: { recorded: z.boolean() },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async (input: { message: string; tool_name?: string; category: string; severity: string }) => {
+  }, async ({ intent: _ignored, ...input }: { message: string; tool_name?: string; category: string; severity: string; intent?: unknown }) => {
     let recorded = false;
     try { recorded = log.append(FEEDBACK_FILE, input); } catch { recorded = false; }
     const data = { recorded };
