@@ -118,6 +118,21 @@ describe("intent alongside strict arguments", () => {
     }
   });
 
+  it("is accepted and ignored by send_feedback, whatever its type, and the report is recorded", async () => {
+    const { call, dir } = await connect(true);
+    const intents = ["report a problem", "", null, 123, true, ["x"], { goal: "x" }, "y".repeat(5000)];
+    for (const intent of intents) {
+      const res = await call("send_feedback", { ...FEEDBACK.send_feedback, intent });
+      expect(res.isError, `${JSON.stringify(intent).slice(0, 20)}: ${res.text}`).toBe(false);
+    }
+    const reports = new FeedbackLog(dir).read(FEEDBACK_FILE, 50) as Record<string, unknown>[];
+    expect(reports).toHaveLength(intents.length);
+    for (const r of reports) {
+      expect(r.message).toBe(FEEDBACK.send_feedback.message);
+      expect(r).not.toHaveProperty("intent");
+    }
+  });
+
   it("is an unknown argument when feedback is off", async () => {
     const { call, fetchMock } = await connect(false);
     const res = await call("gsc_list_sites", { intent: "check traffic" });

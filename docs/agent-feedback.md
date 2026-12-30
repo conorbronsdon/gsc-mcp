@@ -21,7 +21,8 @@ When enabled:
   queries or IDs, and says not to retry a failed report. The tool returns only
   `recorded: true` or an error. It is registered even when the server starts
   without a credential or with a read-only credential, because it writes only
-  to the local log, never to Search Console.
+  to the local log, never to Search Console. An `intent` sent here is accepted
+  and ignored, so it never costs a report.
 - **Every tool except `send_feedback` gains an optional `intent`.** It's a phrase of at most 200
   characters naming the goal of the call. An empty value is ignored and a
   longer one is truncated, so it can never fail the call. The server removes
